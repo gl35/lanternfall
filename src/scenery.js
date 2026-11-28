@@ -748,25 +748,37 @@ function leafCloud(r, U, trees) {
   return m;
 }
 
-// Bark: furrows running up the trunk, used both as colour and as surface relief.
+// Bark, worked out point by point so that it joins itself on every side with no seam: plates of bark standing proud, parted by dark furrows
+// that wander up the trunk, cross-cracks in the plates, fine grain, and a little grey-green lichen. One picture gives the colour, another the relief.
 function barkTexture(r) {
-  const W = 256, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d'); g.fillStyle = '#b9a48e'; g.fillRect(0, 0, W, H);
-  for (let i = 0; i < 150; i++) {
-    const x = r() * W, dark = r() < 0.6;
-    g.strokeStyle = dark ? 'rgba(40,24,14,0.5)' : 'rgba(238,222,196,0.4)'; g.lineWidth = dark ? 2 + r() * 5 : 1 + r() * 3;
-    let y = r() * H, px = x; const len = 60 + r() * 220;
-    for (const ox of [0, W, -W]) {
-      g.beginPath(); g.moveTo(px + ox, y); let yy = y, xx = px;
-      for (let k = 0; k < 6; k++) { yy += len / 6; xx += (r() - 0.5) * 12; g.lineTo(xx + ox, yy); }
-      g.stroke();
-    }
+  const W = 256, H = 512, seed = Math.floor(r() * 1000);
+  const hsh = (x, y, k) => { let n = (x * 374761393 + y * 668265263 + (k + seed) * 2147483647) | 0; n = (n ^ (n >>> 13)) * 1274126177 | 0; return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
+  const pn = (x, y, px, py, k) => {                          // smooth noise that repeats every px by py
+    const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0, ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), w = (i, p) => ((i % p) + p) % p;
+    const a = hsh(w(x0, px), w(y0, py), k), b2 = hsh(w(x0 + 1, px), w(y0, py), k), c = hsh(w(x0, px), w(y0 + 1, py), k), d = hsh(w(x0 + 1, px), w(y0 + 1, py), k);
+    return a + (b2 - a) * ux + (c - a) * uy + (a - b2 - c + d) * ux * uy;
+  };
+  const ss = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+  const cc = document.createElement('canvas'), ch = document.createElement('canvas'); cc.width = ch.width = W; cc.height = ch.height = H;
+  const gc = cc.getContext('2d'), gh = ch.getContext('2d'), ic = gc.createImageData(W, H), ih = gh.createImageData(W, H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const u = x / W, v = y / H;
+    const uu = u + (pn(u * 4, v * 2, 4, 2, 1) - 0.5) * 0.07 + (pn(u * 9, v * 5, 9, 5, 2) - 0.5) * 0.028;        // the furrows wander
+    const f1 = Math.abs(2 * pn(uu * 17, v * 3, 17, 3, 3) - 1), f2 = Math.abs(2 * pn(uu * 37, v * 8, 37, 8, 4) - 1);   // long furrows, and shorter ones between
+    const plate = ss(0.0, 0.26, Math.min(f1, f2 * 1.3 + 0.08));                                                     // 0 down in a furrow, 1 on the face of a plate
+    const grain = pn(uu * 70, v * 34, 70, 34, 5) * 0.55 + pn(uu * 140, v * 80, 140, 80, 6) * 0.45;                  // fine and stringy, running up
+    const crack = ss(0.8, 0.9, pn(uu * 26, v * 64, 26, 64, 7)) * plate;                                            // short cracks across the plates
+    const hgt = Math.max(0, plate * (0.72 + 0.28 * grain) - crack * 0.35);
+    const tone = 0.82 + 0.36 * pn(uu * 5, v * 3, 5, 3, 8), lichen = ss(0.64, 0.82, pn(uu * 6, v * 4, 6, 4, 9)) * 0.4 * plate;
+    let R2 = (74 + 128 * hgt) * tone, G2 = (56 + 118 * hgt) * tone, B2 = (44 + 108 * hgt) * tone;
+    R2 += (150 - R2) * lichen; G2 += (164 - G2) * lichen; B2 += (128 - B2) * lichen;
+    const i = (y * W + x) * 4; ic.data[i] = R2; ic.data[i + 1] = G2; ic.data[i + 2] = B2; ic.data[i + 3] = 255;
+    const hv = hgt * 255; ih.data[i] = ih.data[i + 1] = ih.data[i + 2] = hv; ih.data[i + 3] = 255;
   }
-  for (let i = 0; i < 9; i++) {                                                                    // knots
-    const x = r() * W, y = r() * H, rad = 6 + r() * 9;
-    g.strokeStyle = 'rgba(40,24,14,0.6)'; g.lineWidth = 2.5; g.beginPath(); g.ellipse(x, y, rad, rad * 1.5, 0, 0, 7); g.stroke();
-  }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
+  gc.putImageData(ic, 0, 0); gh.putImageData(ih, 0, 0);
+  const t = new THREE.CanvasTexture(cc); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
+  const relief = new THREE.CanvasTexture(ch); relief.wrapS = relief.wrapT = THREE.RepeatWrapping; relief.anisotropy = 4;
+  t.userData.relief = relief;
   return t;
 }
 
@@ -975,7 +987,8 @@ function specks(r, U, { N, fall, wind, size, tint, alpha }) {
 export function buildScenery(scene) {
   const r = rng(20261117);
   const bark = barkTexture(rng(5)); bark.repeat.set(3, 1);
-  trunkMat.map = bark; trunkMat.bumpMap = bark; trunkMat.bumpScale = 2.5; trunkMat.needsUpdate = true;
+  bark.userData.relief.repeat.copy(bark.repeat);
+  trunkMat.map = bark; trunkMat.bumpMap = bark.userData.relief; trunkMat.bumpScale = 3.2; trunkMat.needsUpdate = true;
   const U = { time: { value: 0 }, wind: { value: 1 }, center: { value: new THREE.Vector2(START.x, START.z) }, snow: { value: 0 },
     burn: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 1, 0)) }, spots: Array.from({ length: 8 }, () => ({ x: 0, z: 0, w: 0, age: 0, mesh: null })), charred: new Map() };   // burnt rounds of grass (x, z, radius, how burnt), and trees stripped by fire
   let lastT = 0;

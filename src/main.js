@@ -504,6 +504,14 @@ function rideLimbs() {
   } else if (k === 'dragon') {                                 // astride its shoulders, holding on, leaning with it
     const lean = Math.min(1, Math.hypot(e.vx, e.vz) / 10); kid.group.rotation.x = 0.22 * lean; kid.group.updateMatrixWorld(true); kid.group.getWorldQuaternion(sitQ);
     for (const [side, sx, ph] of LR) { leg(side, sx, [0.6, -0.45, 0.9], [0.14, -1, -0.1 + 0.08 * Math.sin(t * 2 + ph)]); arm(side, sx, [0.3, -0.6, 0.75], [-0.12, -0.35 + 0.05 * Math.sin(t * 6 + ph) * lean, 1]); }
+  } else if (k === 'bike') {
+    kid.group.rotation.x = 0.42; kid.group.updateMatrixWorld(true); kid.group.getWorldQuaternion(sitQ);
+    const reach = Math.max(0.2, e.bars.z - e.saddle.z), rise = e.bars.y - e.saddle.y - 0.42;
+    for (const [side, sx, ph] of LR) {
+      const a = e.ph + ph, up = Math.sin(a), fw = Math.cos(a);
+      leg(side, sx, [0.16, -0.72 + 0.2 * up, 0.55 + 0.22 * fw], [0.05, -1, -0.12 + 0.3 * Math.sin(a + 1.1)]);
+      arm(side, sx, [0.34, rise - 0.15, reach], [-0.06, rise, reach + 0.1]);
+    }
   } else if (k === 'sand') {                                   // patting the sand into shape, one hand then the other
     for (const [side, sx, ph] of LR) { const pat = 0.5 + 0.5 * Math.sin(t * 6.5 + ph); arm(side, sx, [0.3, -0.72 + 0.22 * pat, 0.6], [0.0, -0.62 + 0.7 * pat, 0.75]); leg(side, sx, [0.22, -0.3, 1], [0.1, -0.5 + 0.07 * Math.sin(t * 3 + ph), 1]); }
   }
@@ -1336,7 +1344,7 @@ const play = { swing: null, hammock: null, spots: [] };
   }
   play.field = at(0, 0);
 }
-const RIDES = ['swing', 'hammock', 'round', 'seesaw', 'slide', 'bars', 'sand', 'boat', 'dragon'];
+const RIDES = ['swing', 'hammock', 'round', 'seesaw', 'slide', 'bars', 'sand', 'boat', 'dragon', 'bike'];
 // Her dragon waits in the meadow. Walking into it climbs on; the stick walks it, the jump button beats its wings to take off and to climb,
 // and left alone in the air it glides down. Landed and standing still after a flight, she hops off.
 const dragon = buildDragon(renderer, import.meta.env.BASE_URL + 'models/dragon.glb'); scene.add(dragon.root);
@@ -1386,14 +1394,67 @@ function dragonBurn(P, D, v0, wx, wz) {
     d -= Math.hypot(x - START.x, z - START.z) * 0.12;        // and not too far off
     if (d > bd) { bd = d; best = { x, z }; }
   }
-  const spot = { x: best.x, z: best.z, r: 0.95 }; play.spots.push(spot); play.bike = spot;
+  // root: where the bicycle is and which way it points; lean: tipped into its turns, and what she sits on; holder: the model, sized and turned to face forward
+  // parked: propped against the trunk of the nearest tree to the start that has nothing else hung from it or stood by it, on the side he arrives from
+  let parkH = Math.atan2(START.x - best.x, START.z - best.z) + 1.2, parkLean = 0;
+  {
+    let tree = null, td = 1e9;
+    for (const t of TREES) {
+      const d = Math.hypot(t.x - START.x, t.z - START.z); if (d < 4 || d > td) continue;
+      if (Math.hypot(t.x - play.swing.x, t.z - play.swing.z) < 8 || Math.hypot(t.x - play.hammock.x, t.z - play.hammock.z) < 8 || Math.hypot(t.x - play.dragon.x, t.z - play.dragon.z) < 5) continue;
+      td = d; tree = t;
+    }
+    if (tree) {
+      const ux = (START.x - tree.x) / td, uz = (START.z - tree.z) / td, off = 0.42 * tree.s + 0.5;
+      best = { x: tree.x + ux * off, z: tree.z + uz * off }; parkH = Math.atan2(-uz, ux);                 // standing along the trunk, not pointing at it
+      parkLean = (Math.cos(parkH) * -ux - Math.sin(parkH) * -uz) > 0 ? -0.17 : 0.17;                      // tipped over onto the tree
+    }
+  }
+  const root = new THREE.Group(), lean = new THREE.Group(); root.add(lean); root.rotation.order = 'YXZ';
+  root.position.set(best.x, hillHeight(best.x, best.z), best.z); root.rotation.y = parkH; scene.add(root);
+  const spot = { x: best.x, z: best.z, r: 0.95 }; play.spots.push(spot);
+  play.bike = { x: best.x, z: best.z, g: root, r: 1.0, spot, rider: false, pose: KID_POSE.hold, v: 0, ph: 0, lean: parkLean, park: parkLean, saddle: { y: 0.9, z: -0.3 }, bars: { y: 1.05, z: 0.45 },
+    get seat() { return lean; },
+    put(k) { k.position.set(0, this.saddle.y - 0.98 * Math.cos(0.42), this.saddle.z + 0.04 - 0.98 * Math.sin(0.42)); k.rotation.set(0, 0, 0); this.v = 0; this.park = 0; camYaw = Math.PI - root.rotation.y; },
+    get exit() { const h = root.rotation.y; return { x: this.x + Math.cos(h) * 1.5, z: this.z - Math.sin(h) * 1.5 }; } };
   new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(import.meta.env.BASE_URL + 'models/bicycle.glb', g => {
-    const m = g.scene, box = new THREE.Box3().setFromObject(m), size = box.getSize(new THREE.Vector3()), k = 1.8 / Math.max(size.x, size.z), holder = new THREE.Group();
+    const m = g.scene, box = new THREE.Box3().setFromObject(m), size = box.getSize(new THREE.Vector3()), alongX = size.x > size.z, k = 1.55 / Math.max(size.x, size.z), holder = new THREE.Group();
     m.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2); holder.add(m); holder.scale.setScalar(k);
-    holder.position.set(best.x, hillHeight(best.x, best.z) - 0.02, best.z); holder.rotation.y = Math.atan2(START.x - best.x, START.z - best.z) + 1.2;
     m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    scene.add(holder); spot.o = holder;
+    // which end is the front: the end with the handlebars and basket, where most of what is high up lies. And where the saddle is: what is high up at the other end.
+    holder.updateMatrixWorld(true); const v = new THREE.Vector3(), H = size.y * k; let hi = 0, hiN = 0; const pts = [];
+    m.traverse(o => { if (!o.isMesh) return; const pa = o.geometry.attributes.position; for (let i = 0; i < pa.count; i += 3) { v.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld); const f = alongX ? v.x : v.z; if (v.y > 0.72 * H) { hi += f; hiN++; pts.push(f, v.y); } } });
+    const front = hi / Math.max(1, hiN) >= 0 ? 1 : -1;
+    holder.rotation.y = alongX ? (front > 0 ? -Math.PI / 2 : Math.PI / 2) : (front > 0 ? 0 : Math.PI);
+    let sz = 0, sy = 0, sn = 0, by = 0, bz = 0, bn = 0;
+    for (let i = 0; i < pts.length; i += 2) { const f = pts[i] * front; if (f < -0.08) { sz += f; sy = Math.max(sy, pts[i + 1]); sn++; } else if (f > 0.25) { bz += f; by = Math.max(by, pts[i + 1]); bn++; } }
+    if (sn > 5) play.bike.saddle = { y: sy, z: sz / sn };
+    if (bn > 5) play.bike.bars = { y: by * 0.97, z: Math.min(0.6, bz / bn) };
+    lean.add(holder); play.bike.o = holder;
   }, undefined, e => console.warn('bicycle not loaded', e));
+}
+// Riding it: forward on the stick pedals, sideways steers, back brakes. It follows the ground, leans into its turns, and will not go into the river.
+// The jump button gets her off.
+const bikeTmp = { x: 0, z: 0 };
+function rideBike(dt, jx, jy, l) {
+  const e = play.bike, b = e.g;
+  const want = l > 0.12 ? (jy < 0 ? -jy * 8.5 : -jy * 1.5) : 0; e.v += (want - e.v) * Math.min(1, dt * (want > e.v ? 1.6 : 2.6));
+  const turn = l > 0.12 ? jx * 1.35 * (0.35 + 0.65 * Math.min(1, Math.abs(e.v) / 3)) : 0; camYaw += turn * dt;
+  let dh = Math.PI - camYaw - b.rotation.y; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); b.rotation.y += dh * Math.min(1, dt * 5);
+  const sx = Math.sin(b.rotation.y), sz = Math.cos(b.rotation.y);
+  let x = b.position.x + sx * e.v * dt, z = b.position.z + sz * e.v * dt;
+  const d = Math.hypot(x, z); if (d > ROAM) { x *= ROAM / d; z *= ROAM / d; }
+  const out = (ox, oz, rad) => { const dx = x - ox, dz = z - oz, dd = Math.hypot(dx, dz); if (dd < rad && dd > 1e-4) { x = ox + dx / dd * rad; z = oz + dz / dd * rad; e.v *= 0.9; } };
+  for (const t of TREES) out(t.x, t.z, 0.7 * t.s + 0.9);
+  for (const q of play.spots) if (q !== e.spot) out(q.x, q.z, q.r + 0.5);
+  if (Math.hypot(x, z) > R) for (const t of WOODS) out(t.x, t.z, t.r + 0.5);
+  out(play.dragon.x, play.dragon.z, 2.4);
+  if (inWater(x + sx * 0.9, z + sz * 0.9) || inWater(x, z)) { x = b.position.x; z = b.position.z; e.v *= 0.4; }
+  bikeTmp.x = x; bikeTmp.z = z; castle.resolve(bikeTmp, hillHeight(x, z), 0.8); x = bikeTmp.x; z = bikeTmp.z;
+  const y = castle.groundAt(x, z, b.position.y + 0.5), slope = (hillHeight(x + sx * 0.7, z + sz * 0.7) - hillHeight(x - sx * 0.7, z - sz * 0.7)) / 1.4;
+  b.position.set(x, y, z); b.rotation.x += (-Math.atan(slope) - b.rotation.x) * Math.min(1, dt * 6);
+  e.lean += (-turn * Math.min(1, Math.abs(e.v) / 5) * 0.32 - e.lean) * Math.min(1, dt * 6); e.ph += e.v * dt * 2.3;
+  e.x = e.spot.x = player.x = x; e.z = e.spot.z = player.z = z; player.g = y; player.y = 0; player.vy = 0; player.moving = 0;
 }
 function flyDragon(dt, jx, jy, l) {
   const e = play.dragon, b = e.g, air = e.alt > 0.05;
@@ -1474,6 +1535,7 @@ function updatePlay(dt) {
       for (let k = Math.ceil(dt * 45); k > 0; k--) spawn(f.x + rnd(f.r), f.y + Math.random() * f.h, f.z + rnd(f.r), rnd(0.4), 1.2 + Math.random() * 1.8, rnd(0.4), 0.4 + Math.random() * 0.4, 0.16 + Math.random() * 0.14, { color: Math.random() < 0.5 ? 0xa02cf0 : 0x7018d8, grow: 0.8, alpha: 0.5 });
       if (Math.random() < dt * 6) spawn(f.x + rnd(f.r), f.y + f.h, f.z + rnd(f.r), rnd(0.3), 1.4 + Math.random(), rnd(0.3), 1.8, 0.5, { puff: true, color: 0x3a3340, grow: 0.9, alpha: 0.45 });
     }
+    { const e = play.bike; if (!e.rider) { e.v = 0; e.lean += (e.park - e.lean) * Math.min(1, dt * 5); } e.seat.rotation.z = e.lean; }
     const mb = play.bars, sd = play.sand;
     if (mb.rider) {                                          // along the rungs and back to the middle of the far end, body swinging under her hands
       mb.tt += dt; const p = Math.min(1, mb.tt / 5.4), reach = Math.sin(mb.tt * 5.2);
@@ -1847,6 +1909,7 @@ function movePlayer(dt) {
   if (state !== 'play') l = jx = jy = 0;
   if (player.ride === 'boat') { rowBoat(dt, jx, jy, l); return; }
   if (player.ride === 'dragon') { flyDragon(dt, jx, jy, l); return; }
+  if (player.ride === 'bike') { rideBike(dt, jx, jy, l); return; }
   if (player.ride) {
     if (l < 0.12) player.rideFree = true;
     else if (player.rideFree) playerDismount();
