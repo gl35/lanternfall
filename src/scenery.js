@@ -634,6 +634,8 @@ function grassField(r, U, o) {
         float flutter = sin(uTime * 4.3 + wp.x * 2.1 - wp.y * 1.7) * 0.07;
         bend = (0.05 + (gust * 0.62 + flutter) * uWind) * mix(1.0, 1.5, uSnow);
         transformed.y *= mix(1.0, 0.5, uSnow);
+        float tallA = sin(wp.x * 0.09 + sin(wp.y * 0.06) * 2.1) * sin(wp.y * 0.08 - wp.x * 0.04 + 1.7), tallB = sin(wp.x * 0.31 - wp.y * 0.27) * 0.5 + 0.5;
+        transformed.y *= mix(0.26, 1.0, smoothstep(-0.3, 0.6, tallA)) * (0.8 + 0.2 * tallB) * (0.7 + 0.55 * hsh);   // long in some stretches, cropped short in others, and no two blades alike
         ${o.mode === 'far' ? 'transformed.xz *= mix(1.0, 1.7, smoothstep(18.0, 32.0, dC));' : ''}
         transformed *= keep;
         float patchTone = sin(wp.x * 0.31 + sin(wp.y * 0.23) * 1.7) * sin(wp.y * 0.27 - wp.x * 0.11);

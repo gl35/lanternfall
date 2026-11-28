@@ -1405,7 +1405,7 @@ function dragonBurn(P, D, v0, wx, wz) {
       td = d; tree = t;
     }
     if (tree) {
-      const ux = (START.x - tree.x) / td, uz = (START.z - tree.z) / td, off = 0.42 * tree.s + 0.5;
+      const ux = (START.x - tree.x) / td, uz = (START.z - tree.z) / td, off = 0.45 * tree.s + 0.6;
       best = { x: tree.x + ux * off, z: tree.z + uz * off }; parkH = Math.atan2(-uz, ux);                 // standing along the trunk, not pointing at it
       parkLean = (Math.cos(parkH) * -ux - Math.sin(parkH) * -uz) > 0 ? -0.17 : 0.17;                      // tipped over onto the tree
     }
@@ -1439,14 +1439,14 @@ const bikeTmp = { x: 0, z: 0 };
 function rideBike(dt, jx, jy, l) {
   const e = play.bike, b = e.g;
   const want = l > 0.12 ? (jy < 0 ? -jy * 8.5 : -jy * 1.5) : 0; e.v += (want - e.v) * Math.min(1, dt * (want > e.v ? 1.6 : 2.6));
-  const turn = l > 0.12 ? jx * 1.35 * (0.35 + 0.65 * Math.min(1, Math.abs(e.v) / 3)) : 0; camYaw += turn * dt;
+  const roll = Math.min(1, Math.abs(e.v) / 1.5), turn = l > 0.12 ? jx * (1.7 - 0.07 * Math.min(8.5, Math.abs(e.v))) * roll : 0; camYaw += turn * dt;
   let dh = Math.PI - camYaw - b.rotation.y; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); b.rotation.y += dh * Math.min(1, dt * 5);
   const sx = Math.sin(b.rotation.y), sz = Math.cos(b.rotation.y);
   let x = b.position.x + sx * e.v * dt, z = b.position.z + sz * e.v * dt;
   const d = Math.hypot(x, z); if (d > ROAM) { x *= ROAM / d; z *= ROAM / d; }
   const out = (ox, oz, rad) => { const dx = x - ox, dz = z - oz, dd = Math.hypot(dx, dz); if (dd < rad && dd > 1e-4) { x = ox + dx / dd * rad; z = oz + dz / dd * rad; e.v *= 0.9; } };
-  for (const t of TREES) out(t.x, t.z, 0.7 * t.s + 0.9);
-  for (const q of play.spots) if (q !== e.spot) out(q.x, q.z, q.r + 0.5);
+  for (const t of TREES) out(t.x, t.z, 0.45 * t.s + 0.4);
+  for (const q of play.spots) if (q !== e.spot) out(q.x, q.z, q.r + 0.3);
   if (Math.hypot(x, z) > R) for (const t of WOODS) out(t.x, t.z, t.r + 0.5);
   out(play.dragon.x, play.dragon.z, 2.4);
   if (inWater(x + sx * 0.9, z + sz * 0.9) || inWater(x, z)) { x = b.position.x; z = b.position.z; e.v *= 0.4; }
