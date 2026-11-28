@@ -13,7 +13,7 @@ function env(gain, t, a, d, peak) {
 let music = null;
 function startMusic() {
   if (music) { if (music.paused && !document.hidden) music.play().catch(() => {}); return; }
-  music = new Audio(import.meta.env.BASE_URL + 'audio/music.mp3'); music.loop = true; music.volume = 0.32; music.preload = 'auto';
+  music = new Audio(import.meta.env.BASE_URL + 'audio/music.mp3'); music.loop = true; music.volume = 0.5; music.preload = 'auto';
   music.play().catch(() => {});
   document.addEventListener('visibilitychange', () => { if (document.hidden) music.pause(); else music.play().catch(() => {}); });
 }

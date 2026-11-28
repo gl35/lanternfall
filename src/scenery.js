@@ -181,27 +181,35 @@ function riverWater(U) {
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uTime: U.time, uWind: U.wind, uSun: { value: SUN_DIR }, uLen: { value: RIVER.len } },
     vertexShader: 'varying vec2 vP; varying vec3 vW; void main() { vP = uv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+    // The surface is built from soft drifting noise, not from regular waves: long low ripples drawn out along the current, finer ones on top,
+    // the sky and the green banks mirrored in it by angle, one broad streak of sun and a scatter of uneven glints inside it.
     fragmentShader: `uniform float uTime, uWind, uLen; uniform vec3 uSun; varying vec2 vP; varying vec3 vW;
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
       float hgt(vec2 p) {
-        float amp = 0.5 + 0.5 * uWind, f = p.x + uTime * 1.7;                                          // everything drifts downstream
-        return (sin(f * 1.5 + sin(p.y * 1.3) * 1.3) * 0.42 + sin(f * 3.4 + p.y * 2.3) * 0.2 + sin((f * 0.6 - p.y * 1.7) * 2.6 + uTime * 0.8) * 0.2 + sin(f * 7.1 - p.y * 5.3) * 0.07) * amp;
+        float t = uTime;
+        vec2 q = vec2(p.x * 0.5 + t * 0.9, p.y * 1.3);                          // drawn out along the flow, and carried down it
+        float h = vn(q) * 0.5 + vn(q * 2.1 + vec2(t * 0.55, 1.7)) * 0.27 + vn(q * 4.4 + vec2(t * 1.0, 5.2)) * 0.13 + vn(q * 9.0 + vec2(t * 1.6, 9.1)) * 0.05;
+        h += vn(vec2(p.x * 0.16 + t * 0.3, p.y * 0.45)) * 0.6;                    // the slow swell under it all
+        return h * (0.55 + 0.5 * uWind);
       }
       void main() {
         float d = abs(vP.y), depth = clamp(1.0 - d / 4.6, 0.0, 1.0);
-        float e = 0.08, h = hgt(vP), hx = hgt(vP + vec2(e, 0.0)) - h, hy = hgt(vP + vec2(0.0, e)) - h;
-        vec3 n = normalize(vec3(-hx / e * 0.15, 1.0, -hy / e * 0.15)), V = normalize(cameraPosition - vW), L = normalize(uSun);
-        float fres = pow(1.0 - max(dot(n, V), 0.0), 3.0);
-        vec3 col = mix(vec3(0.50, 0.80, 0.66), vec3(0.07, 0.36, 0.44), pow(depth, 0.8));
-        col += h * 0.04;
-        col = mix(col, vec3(0.78, 0.90, 1.0), fres * 0.65);
-        float spec = pow(max(dot(reflect(-L, n), V), 0.0), 70.0);
-        float glit = pow(max(dot(reflect(-L, normalize(n + vec3(sin(vP.x * 23.0 + uTime * 4.4), 0.0, sin(vP.y * 19.0 - uTime * 2.1)) * 0.14)), V), 0.0), 200.0);
-        col += vec3(1.0, 0.96, 0.86) * (spec * 0.8 + glit * 1.4);
-        float f = vP.x + uTime * 1.7;
-        float streak = smoothstep(0.82, 1.0, sin(f * 0.8 + sin(vP.y * 2.2) * 1.6) * sin(vP.y * 2.9 + f * 0.25)) * 0.3;   // threads of foam carried along
-        col = mix(col, vec3(1.0), streak);
-        float alpha = mix(0.4, 0.9, smoothstep(0.0, 0.45, depth)) * smoothstep(uLen, uLen - 5.0, abs(vP.x));
-        gl_FragColor = vec4(col, alpha);
+        float e = 0.14, h = hgt(vP), hx = hgt(vP + vec2(e, 0.0)) - h, hy = hgt(vP + vec2(0.0, e)) - h;
+        vec3 n = normalize(vec3(-hx / e * 0.3, 1.0, -hy / e * 0.3)), V = normalize(cameraPosition - vW), L = normalize(uSun), R = reflect(-V, n);
+        float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, V), 0.0), 4.0);
+        vec3 body = mix(vec3(0.36, 0.62, 0.52), vec3(0.05, 0.27, 0.34), pow(depth, 0.75));         // clear and greenish in the shallows, deep blue-green in the middle
+        vec3 sky = mix(vec3(0.80, 0.90, 0.97), vec3(0.36, 0.60, 0.92), clamp(R.y * 1.4, 0.0, 1.0));
+        vec3 bank = vec3(0.20, 0.42, 0.20);                                                         // the grass and trees along the sides, mirrored near the edges and at low angles
+        vec3 mirror = mix(sky, bank, clamp((1.0 - depth) * 0.9 + (0.28 - R.y) * 1.5, 0.0, 0.75));
+        vec3 col = mix(body, mirror, clamp(fres, 0.0, 1.0) * 0.85);
+        float sun = max(dot(R, L), 0.0);
+        float glint = pow(vn(vP * vec2(2.6, 8.0) + vec2(uTime * 1.9, 0.0)), 9.0) * pow(sun, 10.0) * 3.2;   // uneven sparkles, only where the sun is mirrored
+        col += vec3(1.0, 0.95, 0.84) * (pow(sun, 260.0) * 1.3 + pow(sun, 28.0) * 0.1 + glint);
+        float foam = smoothstep(0.62, 0.86, vn(vec2(vP.x * 0.35 + uTime * 0.6, vP.y * 3.2))) * smoothstep(0.55, 0.0, depth) * 0.3;   // thin froth drifting along the edges
+        col = mix(col, vec3(0.94, 0.97, 0.98), foam);
+        float alpha = mix(0.5, 0.93, smoothstep(0.0, 0.45, depth)) * smoothstep(uLen, uLen - 5.0, abs(vP.x));
+        gl_FragColor = vec4(col, max(alpha, foam));
       }`,
   });
   const m = new THREE.Mesh(geo, mat); m.renderOrder = 1; m.frustumCulled = false; return m;
