@@ -873,26 +873,67 @@ const rnd = (a = 1) => (Math.random() - 0.5) * 2 * a;
 // Is this spot in the river, with water over the ground?
 function inWater(x, z) { const q = riverUV(x, z); return Math.abs(q.u) < RIVER.len && Math.abs(q.lat) < 8 && hillHeight(x, z) < RIVER.level - 0.05; }
 // A splash: white drops thrown up and out that arc and fall back, a burst of spray, and a ring spreading on the surface.
-const rings = [];
+// Three things make one: a crown of water thrown up round the point of entry that rises, flares and falls back with a ragged lip;
+// drops flung out of it, many and small; and on the surface a patch of churned foam with broken wavelets running out from it.
+const NOISE_GLSL = `float hsh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float vns(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hsh(i), hsh(i + vec2(1.0, 0.0)), f.x), mix(hsh(i + vec2(0.0, 1.0)), hsh(i + vec2(1.0, 1.0)), f.x), f.y); }`;
+const rings = [], crowns = [];
 for (let i = 0; i < 10; i++) {
-  const m = new THREE.Mesh(new THREE.RingGeometry(0.8, 1, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
-  m.rotation.x = -Math.PI / 2; m.visible = false; m.renderOrder = 2; scene.add(m); rings.push({ m, t: 9, life: 1, size: 1 });
+  const mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uK: { value: 1 }, uSeed: { value: i * 7.3 } },
+    vertexShader: 'varying vec2 vU; void main() { vU = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: NOISE_GLSL + `
+      uniform float uK, uSeed; varying vec2 vU;
+      void main() {
+        float r = length(vU), an = atan(vU.y, vU.x), k = uK;
+        float wob = vns(vec2(an * 2.2 + uSeed, k * 2.0)) * 0.16 + vns(vec2(an * 7.0 - uSeed, 3.0)) * 0.06;         // the wavelets are not round, and not whole
+        float f1 = 0.16 + 0.78 * sqrt(k) + wob - 0.1, f2 = f1 * 0.62, f3 = f1 * 0.34;
+        float gap = smoothstep(0.25, 0.6, vns(vec2(an * 3.5 + uSeed * 2.0, r * 3.0 + k * 3.0)));
+        float w = 0.035 + 0.03 * k;
+        float lines = (smoothstep(w, 0.0, abs(r - f1)) * gap + smoothstep(w, 0.0, abs(r - f2)) * 0.7 * gap + smoothstep(w, 0.0, abs(r - f3)) * 0.45) * (1.0 - k);
+        float churn = smoothstep(0.42, 0.75, vns(vU * 7.0 + uSeed) * 0.6 + vns(vU * 17.0 - uSeed) * 0.5) * smoothstep(0.55 * (0.4 + k), 0.0, r) * (1.0 - k) * (1.0 - k);   // foam where it went in
+        float al = clamp(lines * 0.85 + churn * 0.9, 0.0, 1.0) * smoothstep(1.0, 0.9, r);
+        if (al < 0.01) discard;
+        gl_FragColor = vec4(vec3(0.95, 0.98, 1.0), al);
+      }` });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); m.rotation.x = -Math.PI / 2; m.visible = false; m.renderOrder = 2; scene.add(m); rings.push({ m, t: 9, life: 1, size: 1 });
+}
+for (let i = 0; i < 5; i++) {
+  const mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uK: { value: 1 }, uSeed: { value: i * 3.1 } },
+    vertexShader: `uniform float uK; varying vec2 vU;
+      void main() { vU = uv; float up = sin(min(1.0, uK * 1.25) * 3.14159), flare = 0.55 + 1.5 * uK + position.y * (0.5 + 1.1 * uK);
+        vec3 p = vec3(position.x * flare, position.y * up, position.z * flare); gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }`,
+    fragmentShader: NOISE_GLSL + `
+      uniform float uK, uSeed; varying vec2 vU;
+      void main() {
+        float lip = 0.45 + 0.5 * vns(vec2(vU.x * 26.0 + uSeed, 1.0)) - 0.25 * vns(vec2(vU.x * 70.0, uSeed));       // the top edge breaks into fingers
+        if (vU.y > lip) discard;
+        float sheet = 0.35 + 0.5 * vns(vec2(vU.x * 40.0 + uSeed, vU.y * 5.0 - uK * 6.0));                          // streaked, thinner in places
+        float al = sheet * (1.0 - uK * uK) * smoothstep(0.0, 0.12, vU.y + 0.05) * (0.55 + 0.45 * smoothstep(lip - 0.25, lip, vU.y));
+        gl_FragColor = vec4(vec3(0.93, 0.97, 1.0), al * 0.9);
+      }` });
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 40, 6, true).translate(0, 0.5, 0), mat); m.visible = false; m.renderOrder = 3; scene.add(m); crowns.push({ m, t: 9, life: 1 });
 }
 function ripple(x, z, size) {
   let r = rings.find(q => q.t >= q.life); if (!r) { r = rings[0]; for (const q of rings) if (q.t / q.life > r.t / r.life) r = q; }
-  r.t = 0; r.life = 0.9 + 0.5 * size; r.size = size; r.m.position.set(x, RIVER.level + 0.03, z); r.m.visible = true;
+  r.t = 0; r.life = 1.0 + 0.7 * size; r.size = size; r.m.position.set(x, RIVER.level + 0.03, z); r.m.rotation.z = Math.random() * 6.283; r.m.scale.setScalar(0.7 + 2.3 * size); r.m.visible = true;
+}
+function crown(x, z, power) {
+  let c = crowns.find(q => q.t >= q.life) || crowns[0];
+  c.t = 0; c.life = 0.42 + 0.22 * power; c.m.position.set(x, RIVER.level, z); c.m.rotation.y = Math.random() * 6.283; c.m.scale.set(0.28 + 0.3 * power, 0.35 + 0.75 * power, 0.28 + 0.3 * power); c.m.visible = true;
 }
 function updateRings(dt) {
-  for (const r of rings) { if (r.t >= r.life) continue; r.t += dt; const k = Math.min(1, r.t / r.life); r.m.scale.setScalar(0.25 + (0.4 + 1.9 * r.size) * Math.sqrt(k)); r.m.material.opacity = 0.75 * (1 - k) * (1 - k); if (k >= 1) r.m.visible = false; }
+  for (const r of rings) { if (r.t >= r.life) continue; r.t += dt; const k = Math.min(1, r.t / r.life); r.m.material.uniforms.uK.value = k; if (k >= 1) r.m.visible = false; }
+  for (const c of crowns) { if (c.t >= c.life) continue; c.t += dt; const k = Math.min(1, c.t / c.life); c.m.material.uniforms.uK.value = k; if (k >= 1) c.m.visible = false; }
 }
 function wetSplash(x, z, power = 1) {
-  const y = RIVER.level + 0.05, n = Math.round(7 + 11 * power);
-  for (let i = 0; i < n; i++) {
-    const a = Math.random() * 6.283, out = (0.5 + Math.random() * 1.7) * (0.55 + 0.6 * power);
-    spawn(x + Math.cos(a) * 0.15, y, z + Math.sin(a) * 0.15, Math.cos(a) * out, (2.4 + Math.random() * 3.0) * (0.55 + 0.55 * power), Math.sin(a) * out, 0.55 + Math.random() * 0.4, 0.13 + Math.random() * 0.13, { puff: true, color: 0xf4fbff, g: -11, alpha: 0.95 });
+  const y = RIVER.level + 0.05, n = Math.round(10 + 26 * power);
+  for (let i = 0; i < n; i++) {                              // drops: most go up and out with the crown, a few are flung wide
+    const a = Math.random() * 6.283, wide = Math.random() < 0.25, out = (wide ? 1.6 + Math.random() * 2.2 : 0.4 + Math.random() * 1.1) * (0.5 + 0.6 * power), r0 = 0.12 + 0.2 * power;
+    spawn(x + Math.cos(a) * r0, y, z + Math.sin(a) * r0, Math.cos(a) * out, (wide ? 1.6 + Math.random() * 1.6 : 2.6 + Math.random() * 3.4) * (0.5 + 0.6 * power), Math.sin(a) * out, 0.5 + Math.random() * 0.5, 0.05 + Math.random() * 0.09 + (Math.random() < 0.12 ? 0.08 : 0), { puff: true, color: 0xffffff, g: -12, alpha: 1 });
   }
-  for (let i = 0; i < 2 + Math.round(2 * power); i++) spawn(x + rnd(0.3), y + 0.1, z + rnd(0.3), rnd(0.5), 0.5 + Math.random() * 0.7, rnd(0.5), 0.55, 0.4 * (0.6 + 0.5 * power), { puff: true, color: 0xffffff, grow: 1.5, alpha: 0.4 });
-  ripple(x, z, 0.4 + power); if (power > 0.6) ripple(x + rnd(0.2), z + rnd(0.2), 0.2 + power * 0.5);
+  for (let i = 0; i < 1 + Math.round(2 * power); i++) spawn(x + rnd(0.25), y + 0.15, z + rnd(0.25), rnd(0.4), 0.7 + Math.random() * 0.8, rnd(0.4), 0.5, 0.3 * (0.6 + 0.5 * power), { puff: true, color: 0xffffff, grow: 1.6, alpha: 0.3 });   // a little mist
+  if (power > 0.5) crown(x, z, power);
+  ripple(x, z, 0.35 + 0.8 * power);
 }
 function dust(x, y, z, n) {
   for (let i = 0; i < n; i++) spawn(x + rnd(0.3), y, z + rnd(0.3), rnd(1.2), 0.4 + Math.random(), rnd(1.2), 0.7 + Math.random() * 0.5, 0.5,
