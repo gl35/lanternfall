@@ -870,6 +870,30 @@ function spawn(x, y, z, vx, vy, vz, life, size, opt = {}) {
   p.grow = opt.grow ?? 0; p.g = opt.g ?? 0; p.wob = opt.wob ?? 0; p.alpha = opt.alpha ?? 1; p.s.visible = true;
 }
 const rnd = (a = 1) => (Math.random() - 0.5) * 2 * a;
+// Is this spot in the river, with water over the ground?
+function inWater(x, z) { const q = riverUV(x, z); return Math.abs(q.u) < RIVER.len && Math.abs(q.lat) < 8 && hillHeight(x, z) < RIVER.level - 0.05; }
+// A splash: white drops thrown up and out that arc and fall back, a burst of spray, and a ring spreading on the surface.
+const rings = [];
+for (let i = 0; i < 10; i++) {
+  const m = new THREE.Mesh(new THREE.RingGeometry(0.8, 1, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+  m.rotation.x = -Math.PI / 2; m.visible = false; m.renderOrder = 2; scene.add(m); rings.push({ m, t: 9, life: 1, size: 1 });
+}
+function ripple(x, z, size) {
+  let r = rings.find(q => q.t >= q.life); if (!r) { r = rings[0]; for (const q of rings) if (q.t / q.life > r.t / r.life) r = q; }
+  r.t = 0; r.life = 0.9 + 0.5 * size; r.size = size; r.m.position.set(x, RIVER.level + 0.03, z); r.m.visible = true;
+}
+function updateRings(dt) {
+  for (const r of rings) { if (r.t >= r.life) continue; r.t += dt; const k = Math.min(1, r.t / r.life); r.m.scale.setScalar(0.25 + (0.4 + 1.9 * r.size) * Math.sqrt(k)); r.m.material.opacity = 0.75 * (1 - k) * (1 - k); if (k >= 1) r.m.visible = false; }
+}
+function wetSplash(x, z, power = 1) {
+  const y = RIVER.level + 0.05, n = Math.round(7 + 11 * power);
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * 6.283, out = (0.5 + Math.random() * 1.7) * (0.55 + 0.6 * power);
+    spawn(x + Math.cos(a) * 0.15, y, z + Math.sin(a) * 0.15, Math.cos(a) * out, (2.4 + Math.random() * 3.0) * (0.55 + 0.55 * power), Math.sin(a) * out, 0.55 + Math.random() * 0.4, 0.13 + Math.random() * 0.13, { puff: true, color: 0xf4fbff, g: -11, alpha: 0.95 });
+  }
+  for (let i = 0; i < 2 + Math.round(2 * power); i++) spawn(x + rnd(0.3), y + 0.1, z + rnd(0.3), rnd(0.5), 0.5 + Math.random() * 0.7, rnd(0.5), 0.55, 0.4 * (0.6 + 0.5 * power), { puff: true, color: 0xffffff, grow: 1.5, alpha: 0.4 });
+  ripple(x, z, 0.4 + power); if (power > 0.6) ripple(x + rnd(0.2), z + rnd(0.2), 0.2 + power * 0.5);
+}
 function dust(x, y, z, n) {
   for (let i = 0; i < n; i++) spawn(x + rnd(0.3), y, z + rnd(0.3), rnd(1.2), 0.4 + Math.random(), rnd(1.2), 0.7 + Math.random() * 0.5, 0.5,
     { puff: true, grow: 1.6, alpha: 0.5 });
@@ -1345,7 +1369,7 @@ function rowBoat(dt, jx, jy, l) {
   const sx = Math.sin(b.rotation.y), sz = Math.cos(b.rotation.y), nx = b.position.x + sx * e.v * dt, nz = b.position.z + sz * e.v * dt, lead = Math.sign(e.v) * 1.7;
   if (afloat(nx, nz) && afloat(nx + sx * lead, nz + sz * lead) && Math.abs(riverUV(nx, nz).u) < RIVER.len - 16) { b.position.x = nx; b.position.z = nz; } else e.v *= 0.6;   // she cannot row up the bank
   if (Math.abs(e.v) > 0.12) e.phase += dt * Math.sign(e.v) * (1.6 + Math.abs(e.v) * 0.9);
-  if (Math.abs(e.v) > 1 && Math.random() < dt * 9) spawn(b.position.x - sx * 1.9 + rnd(0.5), BAY.level + 0.05, b.position.z - sz * 1.9 + rnd(0.5), rnd(0.6), 0.5 + Math.random(), rnd(0.6), 0.5, 0.07, { color: 0xeaf7ff, g: 7 });
+  if (Math.abs(e.v) > 1 && Math.random() < dt * 9) spawn(b.position.x - sx * 1.9 + rnd(0.5), BAY.level + 0.05, b.position.z - sz * 1.9 + rnd(0.5), rnd(0.6), 1.2 + Math.random(), rnd(0.6), 0.5, 0.14, { puff: true, color: 0xf4fbff, g: -8, alpha: 0.85 });
   e.x = player.x = b.position.x; e.z = player.z = b.position.z; player.g = BAY.level + 0.15; player.moving = 0;
 }
 function updatePlay(dt) {
@@ -1732,6 +1756,7 @@ function jump() {
     return true;
   }
   if (state !== 'play' || player.y > 0.01) return false;
+  if (inWater(player.x, player.z)) wetSplash(player.x, player.z, 0.8);
   player.vy = JUMP_V; player.y = 0.011; sfx.whoosh(0.1);
   return true;
 }
@@ -1748,7 +1773,7 @@ function movePlayer(dt) {
     player.y += player.vy * dt;
     if (fl) { player.trail = (player.trail || 0) - dt; if (player.trail <= 0) { player.trail = 0.08; fireflies(player.x, player.g + player.y + 0.3, player.z, 1, false); } }
     if (tryPerch()) return;
-    if (player.y <= 0) { player.y = 0; player.vy = 0; player.flying = false; dust(player.x, player.g + 0.15, player.z, 3); sfx.thump(0.25); }
+    if (player.y <= 0) { player.y = 0; player.vy = 0; player.flying = false; if (inWater(player.x, player.z)) { wetSplash(player.x, player.z, 1.3); sfx.whoosh(0.2); } else { dust(player.x, player.g + 0.15, player.z, 3); sfx.thump(0.25); } }
   }
   let jx = joy.x, jy = joy.y;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) jx -= 1;
@@ -1802,7 +1827,8 @@ function movePlayer(dt) {
       if (heroIx === KID && g2 < BAY.level - (wasSwim ? 0.75 : 0.95) && player.y <= 0.05 && !player.flying) { player.swim = true; g2 = BAY.level + 0.02; }   // afloat, stretched out at the surface
       else g2 = Math.max(g2, BAY.level - 0.85);              // in the cove he wades, waist deep at most
     }
-    if (player.swim !== wasSwim) { for (let i = 0; i < 12; i++) spawn(player.x + rnd(0.5), BAY.level + 0.1, player.z + rnd(0.5), rnd(1.6), 1.5 + Math.random() * 2.5, rnd(1.6), 0.5 + Math.random() * 0.4, 0.09, { color: 0xeaf7ff, g: 7 }); sfx.whoosh(0.12); }
+    if (player.swim !== wasSwim) { wetSplash(player.x, player.z, 1); sfx.whoosh(0.12); }
+    if (!player.swim && player.y <= 0.001 && player.moving > 0.3 && g2 < RIVER.level - 0.08 && Math.abs(rq.u) < RIVER.len && Math.abs(rq.lat) < 8) { player.wadeT = (player.wadeT || 0) - dt; if (player.wadeT <= 0) { player.wadeT = 0.3; wetSplash(player.x + rnd(0.25), player.z + rnd(0.25), 0.22); } }   // wading: each step kicks a little up
     const drop = feet - g2;
     player.y = player.y <= 0.001 && drop < 0.5 ? 0 : Math.max(0, drop);     // small steps and slopes are just walked; a real drop is a fall
     player.g = g2;
@@ -1869,7 +1895,7 @@ function step(dtReal) {
   const tuck = air && !CLIP.jump ? THREE.MathUtils.clamp(player.vy / JUMP_V, -1, 1) * -0.22 : 0;
   if (HERO.mount) heroTilt.rotation.set(Math.sin(player.walkT * 2 + 0.9) * 0.085 * bob + tuck * 1.3, 0, 0);   // a rocking gallop
   else if (player.swim) { heroTilt.rotation.set(-1.5, 0, Math.sin(swimT) * 0.16);   // level, rolling a little toward the reaching arm
- hero.position.y += Math.sin(time * 2.3) * 0.04; if (bob > 0.3 && Math.random() < dtReal * 9) spawn(player.x + rnd(0.5), BAY.level + 0.05, player.z + rnd(0.5), rnd(0.8), 0.8 + Math.random() * 1.4, rnd(0.8), 0.45, 0.07, { color: 0xeaf7ff, g: 7 }); }
+ hero.position.y += Math.sin(time * 2.3) * 0.04; player.strokeT = (player.strokeT || 0) - dtReal; if (player.strokeT <= 0) { player.strokeT = bob > 0.3 ? 0.3 : 1.6; const f = bob > 0.3 ? 0.55 : 0; wetSplash(player.x + Math.sin(player.face) * f + rnd(0.3), player.z - Math.cos(player.face) * f + rnd(0.3), bob > 0.3 ? 0.32 : 0.08); } }
   else if (player.flying) heroTilt.rotation.set(-1.05 * bob, 0, Math.sin(time * 2.4) * 0.06);
   else if (HERO.glide) heroTilt.rotation.set(-0.08 * bob + tuck, 0, Math.sin(time * 1.6) * 0.025);   // leans into it, swaying a little
   else heroTilt.rotation.set(-0.16 * fake + tuck, 0, stride * 0.05 * fake);
@@ -1930,7 +1956,7 @@ function step(dtReal) {
       { color: Math.random() < 0.5 ? 0xff6a1a : 0xffb040, grow: -0.6, alpha: 0.8 });
   }
   for (const l of lanterns) l.glow.material.opacity = 0.62 + Math.sin(time * 2.2 + l.phase) * 0.14;
-  updateParts(dt, time);
+  updateParts(dt, time); updateRings(dt);
   scenery.update(time, player.x, player.z, camera, renderer.getPixelRatio(), player.g);
   updateCamera(dtReal);
 }
