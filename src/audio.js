@@ -8,8 +8,19 @@ function env(gain, t, a, d, peak) {
   gain.gain.exponentialRampToValueAtTime(0.0001, t + a + d);
 }
 
+// The sound track: one piece of music, played quietly round and round behind everything. Browsers only allow sound after a touch,
+// so it starts with the first one; it stops while the page is hidden and carries on when it is shown again.
+let music = null;
+function startMusic() {
+  if (music) { if (music.paused && !document.hidden) music.play().catch(() => {}); return; }
+  music = new Audio(import.meta.env.BASE_URL + 'audio/music.mp3'); music.loop = true; music.volume = 0.32; music.preload = 'auto';
+  music.play().catch(() => {});
+  document.addEventListener('visibilitychange', () => { if (document.hidden) music.pause(); else music.play().catch(() => {}); });
+}
+
 export const sfx = {
   init() {
+    startMusic();
     if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
     try {
       ctx = new (window.AudioContext || window.webkitAudioContext)();
