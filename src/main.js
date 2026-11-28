@@ -1375,6 +1375,26 @@ function dragonBurn(P, D, v0, wx, wz) {
     if (y <= g + 0.35) { scenery.burn(x, z, 2.7); ignite(x, g + 0.1, z, 1.7, 0.5, 2.4); return; }
   }
 }
+// A vintage bicycle, stood in the meadow near where the game starts: in the most open spot that is clear of the trees, the swing and the dragon.
+{
+  let best = null, bd = -1;
+  for (let k = 0; k < 90; k++) {
+    const an = k * 2.399, rad = 5 + (k % 12) * 1.3, x = START.x + Math.cos(an) * rad, z = START.z - 6 + Math.sin(an) * rad;
+    if (Math.hypot(x, z) > R - 5) continue;
+    let d = 1e9; for (const t of TREES) d = Math.min(d, Math.hypot(t.x - x, t.z - z)); for (const q of play.spots) d = Math.min(d, Math.hypot(q.x - x, q.z - z) - q.r);
+    d = Math.min(d, Math.hypot(x - play.dragon.x, z - play.dragon.z) - 4, Math.hypot(x - START.x, z - START.z) - 2, Math.hypot(x - play.swing.x, z - play.swing.z) - 2, Math.hypot(x - play.hammock.x, z - play.hammock.z) - 2);
+    d -= Math.hypot(x - START.x, z - START.z) * 0.12;        // and not too far off
+    if (d > bd) { bd = d; best = { x, z }; }
+  }
+  const spot = { x: best.x, z: best.z, r: 0.95 }; play.spots.push(spot); play.bike = spot;
+  new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(import.meta.env.BASE_URL + 'models/bicycle.glb', g => {
+    const m = g.scene, box = new THREE.Box3().setFromObject(m), size = box.getSize(new THREE.Vector3()), k = 1.8 / Math.max(size.x, size.z), holder = new THREE.Group();
+    m.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2); holder.add(m); holder.scale.setScalar(k);
+    holder.position.set(best.x, hillHeight(best.x, best.z) - 0.02, best.z); holder.rotation.y = Math.atan2(START.x - best.x, START.z - best.z) + 1.2;
+    m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    scene.add(holder); spot.o = holder;
+  }, undefined, e => console.warn('bicycle not loaded', e));
+}
 function flyDragon(dt, jx, jy, l) {
   const e = play.dragon, b = e.g, air = e.alt > 0.05;
   let turn = 0;

@@ -176,6 +176,12 @@ function riverLand() {
 const WATER_GLSL = `
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
+  vec2 hash2(vec2 p) { return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
+  float cells(vec2 p) {                                       // 0 on the border between two cells, rising toward their middles
+    vec2 i = floor(p), f = fract(p); float d1 = 9.0, d2 = 9.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 g = vec2(float(x), float(y)), r = g + hash2(i + g) - f; float d = dot(r, r); if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d; }
+    return sqrt(d2) - sqrt(d1);
+  }
   float swell(vec2 p, float t) {                              // the big shapes: these move the surface itself. p.x runs down the river
     float f = p.x * 0.5 + t * 0.9;
     return sin(p.x * 0.85 + t * 1.5 + sin(p.y * 0.8) * 1.2) * 0.3 + sin(p.x * 0.36 - p.y * 0.85 + t * 1.05) * 0.38 + (vn(vec2(f, p.y * 1.25)) - 0.5) * 1.1 + (vn(vec2(f * 2.2, p.y * 2.6) + t * 0.3) - 0.5) * 0.5;
@@ -194,11 +200,14 @@ function riverWater(U) {
       void main() { vP = uv; vec3 p = position; p.y += swell(uv, uTime) * 0.085 * (0.6 + 0.55 * uWind) * (1.0 - smoothstep(3.3, 5.2, abs(uv.y)));   // calm at the banks
         vec4 w = modelMatrix * vec4(p, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: 'uniform float uTime, uWind, uLen; uniform vec3 uSun; varying vec2 vP; varying vec3 vW;' + WATER_GLSL + `
-      float hgt(vec2 p) { float t = uTime; vec2 q = vec2(p.x * 0.5 + t * 0.9, p.y * 1.3);
-        return swell(p, t) * 0.75 + vn(q * 3.3 + vec2(t * 0.8, 2.1)) * 0.3 + vn(q * 7.0 + vec2(t * 1.4, 6.3)) * 0.14 + vn(q * 15.0 + vec2(t * 2.0, 1.1)) * 0.05; }
+      float gNear;
+      float hgt(vec2 p) { float t = uTime; vec2 q = vec2(p.x * 0.5 + t * 0.9, p.y * 1.3), q2 = mat2(0.8, -0.6, 0.6, 0.8) * q;
+        return swell(p, t) * 0.75 + vn(q * 3.3 + vec2(t * 0.8, 2.1)) * 0.3 + vn(q2 * 7.0 + vec2(t * 1.4, 6.3)) * 0.14 + vn(q * 15.0 + vec2(t * 2.0, 1.1)) * 0.05
+          + gNear * (vn(q2 * 31.0 + vec2(t * 2.6, 3.7)) * 0.03 + vn(q * 63.0 + vec2(t * 3.4, 8.2)) * 0.016 + vn(q2 * 120.0 - vec2(t * 4.0, 0.0)) * 0.008); }
       void main() {
         float t = uTime, d = abs(vP.y), depth = clamp(1.0 - d / 4.6, 0.0, 1.0);
-        float e = 0.12, h = hgt(vP), hx = hgt(vP + vec2(e, 0.0)) - h, hy = hgt(vP + vec2(0.0, e)) - h;
+        float dist = length(cameraPosition - vW); gNear = 1.0 - smoothstep(4.0, 20.0, dist);
+        float e = mix(0.12, 0.035, gNear), h = hgt(vP), hx = hgt(vP + vec2(e, 0.0)) - h, hy = hgt(vP + vec2(0.0, e)) - h;
         vec3 n = normalize(vec3(-hx / e * 0.3, 1.0, -hy / e * 0.3)), V = normalize(cameraPosition - vW), L = normalize(uSun), R = reflect(-V, n);
         float fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, V), 0.0), 4.5);
         vec3 body = mix(vec3(0.17, 0.47, 0.44), vec3(0.02, 0.17, 0.24), pow(depth, 0.7));              // teal in the shallows, dark in the deep middle
@@ -208,14 +217,19 @@ function riverWater(U) {
         vec3 col = mix(body, mirror, fres * 0.72);
         float sun = max(dot(R, L), 0.0);
         float g1 = smoothstep(0.80, 0.95, vn(vP * vec2(5.0, 14.0) + vec2(t * 2.4, 0.0))), g2 = smoothstep(0.86, 0.97, vn(vP * vec2(9.0, 23.0) - vec2(t * 3.0, 1.3)));
-        col += vec3(1.0, 0.96, 0.88) * (pow(sun, 200.0) * 0.9 + pow(sun, 16.0) * 0.05 + g1 * pow(sun, 3.2) * 1.2 + g2 * pow(sun, 1.8) * 0.3);   // glints, small and scattered wide
+        col += vec3(1.0, 0.96, 0.88) * (pow(sun, 200.0) * 0.9 + pow(sun, 16.0) * 0.05 + (g1 * pow(sun, 3.2) * 1.2 + g2 * pow(sun, 1.8) * 0.3) * (1.0 - 0.75 * gNear));   // glints, small and scattered wide
         vec2 fp = vec2(vP.x * 0.45 + t * 0.55, vP.y * 0.9);                                             // foam rides down with the water
         float drift = smoothstep(0.57, 0.76, vn(fp * 0.8) * 0.62 + vn(fp * 2.3 + 4.0) * 0.38);
-        float lace = clamp(smoothstep(0.10, 0.0, abs(vn(fp * 4.5 + 3.1) - 0.5)) + smoothstep(0.08, 0.0, abs(vn(fp * 9.0 - 1.7) - 0.5)) * 0.6, 0.0, 1.0);   // a web of thin lines, like foam left on the sea
+        vec2 fw = fp + (vec2(vn(fp * 1.3), vn(fp * 1.3 + 5.0)) - 0.5) * 0.7;                              // pulled about, so no two bits of it match
+        float r1 = 1.0 - abs(2.0 * vn(fw * vec2(1.1, 2.9)) - 1.0), r2 = 1.0 - abs(2.0 * vn(fw * vec2(2.6, 6.0) + 4.0) - 1.0);        // soft curling streaks, drawn out along the current
+        float lace = smoothstep(0.70, 0.96, r1 * 0.62 + r2 * 0.38) * 0.9 + smoothstep(0.86, 0.99, r2) * 0.35;
+        float bubbles = 0.5 + 0.5 * smoothstep(0.02, 0.16, cells(fw * 12.0 + 7.0)) * (0.7 + 0.3 * vn(fw * 30.0));                  // close to, the foam is seen to be made of bubbles
+        lace = clamp(lace, 0.0, 1.0) * mix(1.0, bubbles, gNear);
         float crest = smoothstep(0.95, 1.35, h), shore = smoothstep(0.5, 0.05, depth) * smoothstep(0.35, 0.65, vn(fp * 1.5 + 7.0));
         float foam = clamp(drift * lace * 0.9 + crest * (0.35 + 0.65 * lace) * 0.55 + shore * (0.3 + 0.7 * lace) * 0.8, 0.0, 1.0);
         col = mix(col, vec3(0.92, 0.97, 0.97), foam * 0.9);
-        float alpha = mix(0.55, 0.95, smoothstep(0.0, 0.45, depth)) * smoothstep(uLen, uLen - 5.0, abs(vP.x));
+        float alpha = mix(mix(0.38, 0.88, smoothstep(0.0, 0.6, depth)), 0.97, clamp(fres * 1.6 + (1.0 - gNear) * 0.5, 0.0, 1.0)) * smoothstep(uLen, uLen - 5.0, abs(vP.x));
+        col += vec3(1.0, 0.97, 0.9) * gNear * smoothstep(0.93, 0.99, vn(vP * vec2(40.0, 90.0) + vec2(t * 5.0, 2.0))) * pow(sun, 4.0) * 1.2;   // pin-point sparkles, close to
         gl_FragColor = vec4(col, max(alpha, foam * 0.9 * smoothstep(uLen, uLen - 5.0, abs(vP.x))));
       }`,
   });
