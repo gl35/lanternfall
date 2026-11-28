@@ -885,15 +885,14 @@ for (let i = 0; i < 10; i++) {
       uniform float uK, uSeed; varying vec2 vU;
       void main() {
         float r = length(vU), an = atan(vU.y, vU.x), k = uK;
-        float wob = vns(vec2(an * 2.2 + uSeed, k * 2.0)) * 0.16 + vns(vec2(an * 7.0 - uSeed, 3.0)) * 0.06;         // the wavelets are not round, and not whole
-        float f1 = 0.16 + 0.78 * sqrt(k) + wob - 0.1, f2 = f1 * 0.62, f3 = f1 * 0.34;
-        float gap = smoothstep(0.25, 0.6, vns(vec2(an * 3.5 + uSeed * 2.0, r * 3.0 + k * 3.0)));
-        float w = 0.035 + 0.03 * k;
-        float lines = (smoothstep(w, 0.0, abs(r - f1)) * gap + smoothstep(w, 0.0, abs(r - f2)) * 0.7 * gap + smoothstep(w, 0.0, abs(r - f3)) * 0.45) * (1.0 - k);
-        float churn = smoothstep(0.42, 0.75, vns(vU * 7.0 + uSeed) * 0.6 + vns(vU * 17.0 - uSeed) * 0.5) * smoothstep(0.55 * (0.4 + k), 0.0, r) * (1.0 - k) * (1.0 - k);   // foam where it went in
-        float al = clamp(lines * 0.85 + churn * 0.9, 0.0, 1.0) * smoothstep(1.0, 0.9, r);
+        vec2 p = vU * (2.6 - 0.9 * k) + uSeed;                                                   // the foam spreads as it thins
+        float edge = 0.38 + 0.5 * sqrt(k) + (vns(vec2(an * 2.3 + uSeed, 1.0)) - 0.5) * 0.3;       // a ragged, uneven outline
+        float body = smoothstep(edge, edge - 0.3, r);
+        float lace = clamp(smoothstep(0.13, 0.0, abs(vns(p * 3.2) - 0.5)) + smoothstep(0.1, 0.0, abs(vns(p * 6.5 + 2.3) - 0.5)) * 0.7, 0.0, 1.0);
+        float froth = smoothstep(0.45, 0.8, vns(p * 5.0 + 9.0)) * smoothstep(0.5, 0.0, r) * (1.0 - k) * (1.0 - k);   // solid white at the heart of it, first
+        float al = clamp(body * (lace * (0.35 + 0.65 * (1.0 - k)) + froth), 0.0, 1.0) * (1.0 - k * k) * smoothstep(1.0, 0.88, r);
         if (al < 0.01) discard;
-        gl_FragColor = vec4(vec3(0.95, 0.98, 1.0), al);
+        gl_FragColor = vec4(vec3(0.94, 0.98, 0.98), al * 0.92);
       }` });
   const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); m.rotation.x = -Math.PI / 2; m.visible = false; m.renderOrder = 2; scene.add(m); rings.push({ m, t: 9, life: 1, size: 1 });
 }
@@ -915,7 +914,7 @@ for (let i = 0; i < 5; i++) {
 }
 function ripple(x, z, size) {
   let r = rings.find(q => q.t >= q.life); if (!r) { r = rings[0]; for (const q of rings) if (q.t / q.life > r.t / r.life) r = q; }
-  r.t = 0; r.life = 1.0 + 0.7 * size; r.size = size; r.m.position.set(x, RIVER.level + 0.03, z); r.m.rotation.z = Math.random() * 6.283; r.m.scale.setScalar(0.7 + 2.3 * size); r.m.visible = true;
+  r.t = 0; r.life = 1.6 + 1.6 * size; r.size = size; r.m.position.set(x, RIVER.level + 0.03, z); r.m.rotation.z = Math.random() * 6.283; r.m.scale.setScalar(0.6 + 1.5 * size); r.m.visible = true;
 }
 function crown(x, z, power) {
   let c = crowns.find(q => q.t >= q.life) || crowns[0];
@@ -926,14 +925,16 @@ function updateRings(dt) {
   for (const c of crowns) { if (c.t >= c.life) continue; c.t += dt; const k = Math.min(1, c.t / c.life); c.m.material.uniforms.uK.value = k; if (k >= 1) c.m.visible = false; }
 }
 function wetSplash(x, z, power = 1) {
-  const y = RIVER.level + 0.05, n = Math.round(10 + 26 * power);
-  for (let i = 0; i < n; i++) {                              // drops: most go up and out with the crown, a few are flung wide
-    const a = Math.random() * 6.283, wide = Math.random() < 0.25, out = (wide ? 1.6 + Math.random() * 2.2 : 0.4 + Math.random() * 1.1) * (0.5 + 0.6 * power), r0 = 0.12 + 0.2 * power;
-    spawn(x + Math.cos(a) * r0, y, z + Math.sin(a) * r0, Math.cos(a) * out, (wide ? 1.6 + Math.random() * 1.6 : 2.6 + Math.random() * 3.4) * (0.5 + 0.6 * power), Math.sin(a) * out, 0.5 + Math.random() * 0.5, 0.05 + Math.random() * 0.09 + (Math.random() < 0.12 ? 0.08 : 0), { puff: true, color: 0xffffff, g: -12, alpha: 1 });
+  const y = RIVER.level + 0.05, n = Math.round(8 + 20 * power);
+  for (let i = 0; i < Math.round(4 + 9 * power); i++) {       // spray: soft white bursts thrown up and out, swelling and thinning into mist
+    const a = Math.random() * 6.283, out = (0.5 + Math.random() * 1.3) * (0.5 + 0.6 * power);
+    spawn(x + Math.cos(a) * 0.2, y + 0.05, z + Math.sin(a) * 0.2, Math.cos(a) * out, (1.6 + Math.random() * 2.2) * (0.5 + 0.6 * power), Math.sin(a) * out, 0.45 + Math.random() * 0.45, (0.22 + Math.random() * 0.3) * (0.6 + 0.5 * power), { puff: true, color: 0xffffff, grow: 2.2, g: -5, alpha: 0.5 });
   }
-  for (let i = 0; i < 1 + Math.round(2 * power); i++) spawn(x + rnd(0.25), y + 0.15, z + rnd(0.25), rnd(0.4), 0.7 + Math.random() * 0.8, rnd(0.4), 0.5, 0.3 * (0.6 + 0.5 * power), { puff: true, color: 0xffffff, grow: 1.6, alpha: 0.3 });   // a little mist
-  if (power > 0.5) crown(x, z, power);
-  ripple(x, z, 0.35 + 0.8 * power);
+  for (let i = 0; i < n; i++) {                              // and drops in it, small and bright
+    const a = Math.random() * 6.283, wide = Math.random() < 0.3, out = (wide ? 1.5 + Math.random() * 2.2 : 0.4 + Math.random() * 1.1) * (0.5 + 0.6 * power);
+    spawn(x + Math.cos(a) * 0.18, y, z + Math.sin(a) * 0.18, Math.cos(a) * out, (wide ? 1.5 + Math.random() * 1.6 : 2.4 + Math.random() * 3.2) * (0.5 + 0.6 * power), Math.sin(a) * out, 0.5 + Math.random() * 0.5, 0.04 + Math.random() * 0.07, { puff: true, color: 0xffffff, g: -12, alpha: 1 });
+  }
+  ripple(x, z, 0.3 + 0.9 * power);                            // the foam it leaves, drifting and breaking up
 }
 function dust(x, y, z, n) {
   for (let i = 0; i < n; i++) spawn(x + rnd(0.3), y, z + rnd(0.3), rnd(1.2), 0.4 + Math.random(), rnd(1.2), 0.7 + Math.random() * 0.5, 0.5,
